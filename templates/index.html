@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dr. Smith's Assistant</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f4f8;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .container {
+            text-align: center;
+            background: white;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            max-width: 500px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+        }
+
+        p {
+            color: #7f8c8d;
+            margin-bottom: 30px;
+        }
+
+        input {
+            width: 80%;
+            padding: 10px;
+            margin-bottom: 20px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 16px;
+        }
+
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        button:hover {
+            background-color: #2980b9;
+        }
+
+        button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        .status {
+            margin-top: 15px;
+            font-size: 14px;
+            color: #95a5a6;
+        }
+
+        #transcript {
+            margin-top: 20px;
+            text-align: left;
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #ecf0f1;
+            border-radius: 8px;
+            padding: 12px;
+            background: #fafafa;
+            display: none;
+        }
+
+        .msg {
+            margin-bottom: 10px;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 14px;
+            line-height: 1.4;
+        }
+
+        .msg.user {
+            background: #d4efff;
+            color: #2c3e50;
+            text-align: right;
+        }
+
+        .msg.agent {
+            background: #e8f8e8;
+            color: #2c3e50;
+        }
+
+        .msg .label {
+            font-weight: bold;
+            font-size: 12px;
+            margin-bottom: 2px;
+            color: #7f8c8d;
+        }
+
+        .mode-indicator {
+            margin-top: 10px;
+            font-size: 13px;
+            color: #e74c3c;
+            font-weight: bold;
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>Welcome</h1>
+        <p>Please enter your name to start booking.</p>
+
+        <input type="text" id="username" placeholder="Your Name" />
+        <br>
+        <button id="startBtn">Start Conversation</button>
+        <button id="stopBtn" disabled style="background-color: #e74c3c; display: none;">End Call</button>
+
+        <div class="status" id="statusMsg"></div>
+        <div class="mode-indicator" id="modeIndicator">🎙️ Agent is speaking...</div>
+
+        <div id="transcript"></div>
+    </div>
+
+    <script type="module">
+        import { Conversation } from 'https://cdn.jsdelivr.net/npm/@11labs/client@latest/+esm';
+
+        const agentId = '{{ agent_id }}';
+        const GOOGLE_SCRIPT_URL = '{{ google_script_url }}';
+
+        let conversation;
+        const transcript = document.getElementById('transcript');
+        const modeIndicator = document.getElementById('modeIndicator');
+
+        document.getElementById('startBtn').addEventListener('click', startConversation);
+        document.getElementById('stopBtn').addEventListener('click', stopConversation);
+
+        function addMessage(text, role) {
+            const div = document.createElement('div');
+            div.className = `msg ${role}`;
+            const label = document.createElement('div');
+            label.className = 'label';
+            label.textContent = role === 'user' ? '🧑 You' : '🤖 Agent';
+            div.appendChild(label);
+            div.appendChild(document.createTextNode(text));
+            transcript.appendChild(div);
+            transcript.scrollTop = transcript.scrollHeight;
+        }
+
+        async function startConversation() {
+            const name = document.getElementById('username').value.trim();
+            if (!name) {
+                alert("Please enter your name first!");
+                return;
+            }
+
+            const startBtn = document.getElementById('startBtn');
+            const stopBtn = document.getElementById('stopBtn');
+            const statusMsg = document.getElementById('statusMsg');
+
+            startBtn.disabled = true;
+            statusMsg.textContent = "Connecting...";
+            transcript.style.display = 'block';
+            transcript.innerHTML = '';
+
+            try {
+                await navigator.mediaDevices.getUserMedia({ audio: true });
+
+                // Build a human-readable current date string for the agent
+                const now = new Date();
+                const currentDate = now.toLocaleDateString('en-US', {
+                    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+                }); // e.g. "Wednesday, February 18, 2026"
+
+                conversation = await Conversation.startSession({
+                    agentId: agentId,
+                    dynamicVariables: {
+                        user_name: name,
+                        current_date: currentDate
+                    },
+                    clientTools: {
+                        check_availability: async (args) => {
+                            console.log("Tool called: check_availability", args);
+                            addMessage(`🔍 Checking availability for ${args.date} at ${args.time}...`, 'agent');
+                            const result = await callGoogleScript('check_availability', args);
+                            return result;
+                        },
+                        book_appointment: async (args) => {
+                            console.log("Tool called: book_appointment", args);
+                            addMessage(`📅 Booking appointment for ${args.name} on ${args.date} at ${args.time}...`, 'agent');
+                            const result = await callGoogleScript('book_appointment', args);
+                            return result;
+                        }
+                    },
+                    onConnect: () => {
+                        statusMsg.textContent = "Connected ✅";
+                        startBtn.style.display = 'none';
+                        stopBtn.style.display = 'inline-block';
+                        stopBtn.disabled = false;
+                    },
+                    onDisconnect: () => {
+                        resetUI();
+                        statusMsg.textContent = "Disconnected";
+                        modeIndicator.style.display = 'none';
+                    },
+                    onError: (error) => {
+                        console.error("Conversation error:", error);
+                        statusMsg.textContent = "Error occurred.";
+                        resetUI();
+                    },
+                    onMessage: (message) => {
+                        console.log("Message:", message);
+                        if (message.source === 'user' && message.message) {
+                            addMessage(message.message, 'user');
+                        } else if (message.source === 'ai' && message.message) {
+                            addMessage(message.message, 'agent');
+                        }
+                    },
+                    onModeChange: (mode) => {
+                        if (mode.mode === 'speaking') {
+                            modeIndicator.textContent = '🔊 Agent is speaking...';
+                            modeIndicator.style.display = 'block';
+                        } else if (mode.mode === 'listening') {
+                            modeIndicator.textContent = '🎙️ Listening...';
+                            modeIndicator.style.display = 'block';
+                        } else {
+                            modeIndicator.style.display = 'none';
+                        }
+                    }
+                });
+
+            } catch (error) {
+                console.error("Failed to start conversation:", error);
+                statusMsg.textContent = "Failed to connect. Check console.";
+                resetUI();
+            }
+        }
+
+        async function callGoogleScript(action, payload) {
+            try {
+                const response = await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'text/plain;charset=utf-8',
+                    },
+                    body: JSON.stringify({ action: action, ...payload })
+                });
+
+                const data = await response.json();
+                console.log("Google Script response:", data);
+
+                if (action === 'check_availability') {
+                    return data.available ? "Slot is available." : "Slot is already booked.";
+                } else {
+                    return data.result === 'success' ? "Booking confirmed successfully." : "Booking failed: " + data.message;
+                }
+
+            } catch (err) {
+                console.error("Tool execution failed:", err);
+                return "Error executing tool: " + err.message;
+            }
+        }
+
+        async function stopConversation() {
+            if (conversation) {
+                await conversation.endSession();
+            }
+        }
+
+        function resetUI() {
+            document.getElementById('startBtn').style.display = 'inline-block';
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').style.display = 'none';
+        }
+    </script>
+</body>
+
+</html>
